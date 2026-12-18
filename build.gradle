@@ -1,0 +1,122 @@
+// Сборка программного комплекса тестирования сетевой нагрузки.
+//   ./gradlew run --args=both   — запуск из исходников (оба окна)
+//   ./gradlew test              — тесты JUnit 5
+//   ./gradlew fatJar            — исполняемый jar со всеми зависимостями: build/libs/traffic-lab.jar
+//   ./gradlew javadoc           — документация JavaDoc в docs/javadoc
+plugins {
+    id 'java'
+    id 'application'
+    id 'idea'
+    id 'org.openjfx.javafxplugin' version '0.1.0'
+}
+
+group = 'trafficlab'
+version = '2.0'
+
+def javafxVersion = '21.0.5'
+def log4jVersion = '2.24.3'
+
+repositories {
+    mavenCentral()
+}
+
+// Java 17: компилятор получает --release 17 (ниже), а IntelliJ IDEA берёт отсюда уровень языка.
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+javafx {
+    version = javafxVersion
+    modules = ['javafx.controls']
+}
+
+// Библиотеки JavaFX для всех платформ, чтобы один jar запускался в Windows, Linux и macOS.
+// Для macOS берётся вариант под архитектуру JVM, на которой идёт сборка
+// (у вариантов для Intel и Apple Silicon совпадают имена нативных библиотек).
+// На каждую платформу — своя конфигурация: в одной Gradle не допускает несколько вариантов модуля.
+def javafxPlatforms = ['win', 'linux', System.getProperty('os.arch') == 'aarch64' ? 'mac-aarch64' : 'mac']
+def javafxPlatformJars = javafxPlatforms.collect { platform ->
+    def configuration = configurations.create("javafx_${platform.replace('-', '_')}") {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+    ['base', 'graphics', 'controls'].each { module ->
+        dependencies.add(configuration.name, "org.openjfx:javafx-${module}:${javafxVersion}:${platform}")
+    }
+    configuration
+}
+
+dependencies {
+    implementation "org.apache.logging.log4j:log4j-api:${log4jVersion}"
+    implementation "org.apache.logging.log4j:log4j-core:${log4jVersion}"
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// IntelliJ IDEA не индексирует служебный каталог .claude (рабочие копии Claude Code).
+idea {
+    module {
+        excludeDirs += file('.claude')
+    }
+}
+
+application {
+    mainClass = 'trafficlab.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+    options.compilerArgs += ['-Xlint:all']
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat = 'full'
+    }
+}
+
+javadoc {
+    destinationDir = layout.projectDirectory.dir('docs/javadoc').asFile
+    options {
+        memberLevel = JavadocMemberLevel.PRIVATE
+        encoding = 'UTF-8'
+        docEncoding = 'UTF-8'
+        charSet = 'UTF-8'
+        windowTitle = 'Тестирование сетевой нагрузки — JavaDoc'
+        docTitle = 'Программный комплекс тестирования сетевой нагрузки'
+        addBooleanOption('Xdoclint:all', true)
+        addBooleanOption('Werror', true)
+    }
+}
+
+tasks.register('fatJar', Jar) {
+    group = 'build'
+    description = 'Собирает исполняемый jar со всеми зависимостями (JavaFX для Windows, Linux и macOS).'
+    archiveFileName = 'traffic-lab.jar'
+    // Одинаковые исходники дают побайтно одинаковый jar: без дат файлов, в постоянном порядке.
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    manifest {
+        attributes(
+                'Main-Class': application.mainClass.get(),
+                'Multi-Release': 'true',
+                'Implementation-Title': 'traffic-lab',
+                'Implementation-Version': project.version)
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from sourceSets.main.output
+    from {
+        def jars = configurations.runtimeClasspath.filter { !it.name.startsWith('javafx-') }
+        javafxPlatformJars.each { jars += it }
+        jars.collect { zipTree(it) }
+    }
+    exclude 'module-info.class', 'META-INF/versions/*/module-info.class',
+            'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+}

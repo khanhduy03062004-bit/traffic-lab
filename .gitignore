@@ -1,0 +1,11 @@
+.gradle/
+build/
+out/
+.idea/
+*.iml
+logs/
+*.log
+.DS_Store
+/traffic-lab.jar
+/report/
+/docs/javadoc/
